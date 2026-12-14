@@ -13,7 +13,7 @@ from collections import defaultdict
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timedelta, timezone
 from functools import wraps
-from typing import Any, Callable, Dict, Iterator, List, Tuple, Type, Union, Optional
+from typing import Any, Callable, Dict, Iterator, List, Optional, Tuple, Type, Union
 from uuid import UUID, uuid4
 
 from dateutil.parser import parse
@@ -40,11 +40,11 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import foreign, joinedload, subqueryload
+from sqlalchemy.orm.attributes import flag_modified
 from sqlalchemy.orm.exc import StaleDataError
 from sqlalchemy.sql import exists, expression
 from sqlalchemy.sql.functions import count
 from sqlmodel import Session, SQLModel, col, or_, select, text
-from sqlalchemy.orm.attributes import flag_modified
 
 from keep.api.consts import STATIC_PRESETS
 from keep.api.core.config import config
@@ -313,7 +313,7 @@ def get_timeouted_workflow_exections():
             )
             timeouted_workflows = result.all()
         except Exception as e:
-            logger.exception("Failed to get timeouted workflows: ", e)
+            logger.exception("Failed to get timeouted workflows: %s", e)
 
         logger.debug(f"Found {len(timeouted_workflows)} timeouted workflows")
         return timeouted_workflows
@@ -1936,7 +1936,9 @@ def get_alerts_by_fingerprint(
         query = query.order_by(Alert.timestamp.desc())
 
         if status:
-            query = query.filter(get_json_extract_field(session, Alert.event, "status") == status)
+            query = query.filter(
+                get_json_extract_field(session, Alert.event, "status") == status
+            )
 
         if limit:
             query = query.limit(limit)
@@ -2023,10 +2025,7 @@ def get_alerts_by_status(
 ) -> List[Alert]:
     with existed_or_new_session(session) as session:
         status_field = get_json_extract_field(session, Alert.event, "status")
-        query = (
-            select(Alert).
-            where(status_field == status.value)
-        )
+        query = select(Alert).where(status_field == status.value)
         return session.exec(query).all()
 
 
@@ -5931,19 +5930,25 @@ def set_last_alert(
             # break the retry loop
             break
 
-def set_maintenance_windows_trace(alert: Alert, maintenance_w: MaintenanceWindowRule,  session: Optional[Session] = None):
+
+def set_maintenance_windows_trace(
+    alert: Alert,
+    maintenance_w: MaintenanceWindowRule,
+    session: Optional[Session] = None,
+):
     mw_id = str(maintenance_w.id)
     if mw_id in alert.event.get("maintenance_windows_trace", []):
         return
     with existed_or_new_session(session) as session:
         if "maintenance_windows_trace" in alert.event:
-            if mw_id not in alert.event['maintenance_windows_trace']:
-                alert.event['maintenance_windows_trace'].append(mw_id)
+            if mw_id not in alert.event["maintenance_windows_trace"]:
+                alert.event["maintenance_windows_trace"].append(mw_id)
         else:
-            alert.event['maintenance_windows_trace'] = [mw_id]
+            alert.event["maintenance_windows_trace"] = [mw_id]
         flag_modified(alert, "event")
         session.add(alert)
         session.commit()
+
 
 def get_provider_logs(
     tenant_id: str, provider_id: str, limit: int = 100
@@ -6094,16 +6099,19 @@ def create_single_tenant_for_e2e(tenant_id: str) -> None:
             logger.exception("Failed to create single tenant")
             pass
 
-def get_maintenance_windows_started(session: Optional[Session] = None) -> List[MaintenanceWindowRule]:
+
+def get_maintenance_windows_started(
+    session: Optional[Session] = None,
+) -> List[MaintenanceWindowRule]:
     """
     It will return all windows started, i.e start_time < currentTime
     """
     with existed_or_new_session(session) as session:
-        query = (
-            select(MaintenanceWindowRule)
-            .where(MaintenanceWindowRule.start_time <= datetime.now(tz=timezone.utc))
+        query = select(MaintenanceWindowRule).where(
+            MaintenanceWindowRule.start_time <= datetime.now(tz=timezone.utc)
         )
         return session.exec(query).all()
+
 
 def recover_prev_alert_status(alert: Alert, session: Optional[Session] = None):
     """
@@ -6117,12 +6125,6 @@ def recover_prev_alert_status(alert: Alert, session: Optional[Session] = None):
             alert.event["previous_status"] = status
         except KeyError:
             logger.warning(f"Alert {alert.id} does not have previous status.")
-        query = (
-            update(Alert)
-            .where(Alert.id == alert.id)
-            .values(
-                event = alert.event
-            )
-        )
+        query = update(Alert).where(Alert.id == alert.id).values(event=alert.event)
         session.exec(query)
         session.commit()
